@@ -1,0 +1,89 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+
+-- Config
+local ORB_COUNT = 4
+local ORB_COLOR = Color3.fromRGB(0, 255, 255) -- cyan neon
+local ORB_SIZE_FACTOR = 0.25 -- orb size relative to head size magnitude
+local ORBIT_RADIUS_FACTOR = 1.5 -- radius relative to head size magnitude
+local ORBIT_SPEED = 2 -- radians per second
+local FLING_FORCE = 80 -- horizontal outward speed applied to HumanoidRootPart
+local VERTICAL_BOOST = 30 -- additional upward velocity
+local TOUCH_COOLDOWN = 0.5 -- seconds cooldown per target to avoid repeated flings
+
+local playerOrbs = {} -- player -> {folder, orbs = {{part,phase}}, head, radius, speed}
+
+local function createOrbsForCharacter(player, character)
+	-- Wait for head
+	local head = character:WaitForChild("Head", 5)
+	if not head then return end
+
+	-- Folder to keep workspace tidy
+	local folder = Instance.new("Folder")
+	folder.Name = "NeonOrbs_" .. player.Name
+	folder.Parent = workspace
+
+	local headSize = head.Size.Magnitude
+	local orbSize = Vector3.new(headSize * ORB_SIZE_FACTOR, headSize * ORB_SIZE_FACTOR, headSize * ORB_SIZE_FACTOR)
+	local radius = headSize * ORBIT_RADIUS_FACTOR
+
+	local orbs = {}
+	for i = 1, ORB_COUNT do
+		local p = Instance.new("Part")
+		p.Name = "NeonOrb"
+		p.Size = orbSize
+		p.Anchored = true
+		p.CanCollide = false
+		p.Material = Enum.Material.Neon
+		p.Color = ORB_COLOR
+		p.Parent = folder
+		p.TopSurface = Enum.SurfaceType.Smooth
+		p.BottomSurface = Enum.SurfaceType.Smooth
+
+		-- per-orb touch debounce map to avoid spamming the same target
+		local lastTouchTimes = {}
+
+		p.Touched:Connect(function(hit)
+			if not hit or not hit.Parent then return end
+			local hitHumanoid = hit.Parent:FindFirstChildOfClass("Humanoid")
+			if not hitHumanoid then return end
+			local hrp = hit.Parent:FindFirstChild("HumanoidRootPart")
+			if not hrp then return end
+
+			-- Don't fling the orb owner
+			if hit.Parent == character then return end
+
+			-- cooldown per HRP
+			local now = tick()
+			if lastTouchTimes[hrp] and now - lastTouchTimes[hrp] < TOUCH_COOLDOWN then
+				return
+			end
+			lastTouchTimes[hrp] = now
+
+			-- compute fling direction (away from orb)
+			local dir = hrp.Position - p.Position
+			if dir.Magnitude <= 0.01 then
+				dir = Vector3.new(0, 1, 0)
+			else
+				dir = dir.Unit
+			end
+
+			-- Apply velocity directly (server authoritative). Adjust numbers as needed.
+			hrp.Velocity = dir * FLING_FORCE + Vector3.new(0, VERTICAL_BOOST, 0)
+		end)
+
+		table.insert(orbs, {part = p, phase = (i - 1) * (2 * math.pi / ORB_COUNT)})
+	end
+
+	playerOrbs[player] = {
+		folder = folder,
+		orbs = orbs,
+		head = head,
+		radius = radius,
+		speed = ORBIT_SPEED,
+		yOffset = head.Size.Y * 0.5 -- raise orbit a bit relative to head center
+	}
+end
+
+local function cleanupPlayerOrbs(player)
+	local data = playerOrbs[player]*
